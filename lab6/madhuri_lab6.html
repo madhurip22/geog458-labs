@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lab 6 | Smart Dashboard</title>
+  <link href="https://api.mapbox.com/mapbox-gl-js/v3.7.0/mapbox-gl.css" rel="stylesheet">
+  <script src="https://api.mapbox.com/mapbox-gl-js/v3.7.0/mapbox-gl.js"></script>
+  <script src="https://d3js.org/d3.v7.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; display: grid; grid-template-columns: minmax(320px, 34%) 1fr;
+      font: 15px/1.6 Arial, sans-serif; background: #e9eef2; color: #edf4fa; }
+    #sidebar { height: 100vh; overflow-y: auto; padding: 24px; background: #26313d; }
+    h1 { margin: 0 0 12px; font-size: 26px; line-height: 1.2; }
+    h2 { margin: 24px 0 8px; font-size: 24px; }
+    p { margin: 10px 0; }
+    .muted, #status, #search-status, #chart-note { color: #c5d0dc; font-size: 13px; }
+    #county-count { color: #ffb547; font-size: 38px; line-height: 1.2; }
+    #county-filter { position: relative; margin-top: 20px; }
+    #indicator-box { margin-top: 16px; }
+    label { display: block; margin-bottom: 6px; }
+    input, select { width: 100%; padding: 10px; font: inherit; border: 1px solid #91a7ba;
+      border-radius: 5px; background: #33485b; color: white; }
+    input::placeholder { color: #c5d0dc; }
+    #county-options { position: absolute; top: 76px; left: 0; right: 0; z-index: 5;
+      max-height: 220px; overflow-y: auto; padding: 5px; background: #33485b;
+      border: 1px solid #91a7ba; border-radius: 5px; box-shadow: 0 8px 20px #0004; }
+    #county-options button { display: block; width: 100%; padding: 8px; border: 0;
+      color: white; background: transparent; text-align: left; font: inherit; cursor: pointer; }
+    #county-options button:hover, #county-options button:focus-visible { background: #526d84; }
+    :focus-visible { outline: 2px solid #ffb547; outline-offset: 2px; }
+    #county-chart svg { width: 100%; height: auto; display: block; }
+    #county-chart text { fill: #dce4ed; font-size: 11px; }
+    #county-chart .domain, #county-chart .tick line { stroke: #8595a5; }
+    #map-panel { position: relative; min-width: 0; height: 100vh; color: #26313d; }
+    #map { position: absolute; inset: 0; }
+    #legend { position: absolute; right: 12px; bottom: 40px; padding: 12px 14px;
+      border-radius: 5px; background: #fffffff2; font-size: 12px; }
+    #legend h2 { margin: 0 0 6px; font-size: 13px; }
+    .legend-row { display: flex; align-items: center; gap: 8px; }
+    .swatch { display: inline-block; width: 14px; height: 14px; border: 1px solid #0002; }
+    .mapboxgl-popup { pointer-events: none; }
+    .mapboxgl-popup-content { font-size: 13px; line-height: 1.4; }
+    @media (max-width: 720px) {
+      body { display: block; } #sidebar { height: auto; } #map-panel { height: 65vh; min-height: 400px; }
+    }
+  </style>
+</head>
+<body>
+  <aside id="sidebar">
+    <h1>Smart Dashboard</h1>
+    <p>Washington county population, 2000–2020</p>
+    <p class="muted">Hover to preview. Click a county to pin it. Click empty map space or outside the map to unpin it.</p>
+    <div id="indicator-box">
+      <label for="indicator">Map indicator</label>
+      <select id="indicator">
+        <option value="pop">Total population, 2020</option>
+        <option value="change">% population change, 2000–2020</option>
+      </select>
+    </div>
+    <div id="county-filter">
+      <label for="county-search">Find a county</label>
+      <input id="county-search" type="search" placeholder="Search added in Step 3" autocomplete="off"
+        aria-controls="county-options" aria-expanded="false" aria-describedby="search-status" disabled>
+      <div id="county-options" role="group" aria-label="County search results" hidden></div>
+      <p id="search-status" role="status">The search filter will be connected in Step 3.</p>
+    </div>
+    <div aria-live="polite">
+      <h2 id="placename">Washington</h2>
+      <p class="muted">Population in 2020 · <span id="selection-mode">All counties</span></p>
+      <p id="county-count">Loading…</p>
+    </div>
+    <h2 style="font-size:17px">Population trend</h2>
+    <div id="county-chart"></div>
+    <p id="chart-note">The linked D3 graph will be connected in Step 4.</p>
+    <p id="status" role="status">Loading map and WAcounties.geojson…</p>
+    <p class="muted" id="map-note">Map colors show total population in 2020, not population density. The data are historical; this dashboard is not a live monitoring feed.</p>
+  </aside>
+  <main id="map-panel" aria-label="Washington county population map">
+    <div id="map"></div>
+    <div id="legend"><h2>Population in 2020</h2></div>
+  </main>
+  <script>
+    mapboxgl.accessToken = 'pk.eyJ1IjoibWFkaHVyaXAyMiIsImEiOiJjbWhlN2gxeWwwN3h3Mm1wd2phaThhdDl6In0.l7OEJPRmT8nlruEAcQFM2A';
+    const map = new mapboxgl.Map({
+      container: 'map', style: 'mapbox://styles/mapbox/light-v11',
+      bounds: [[-124.85, 45.5], [-116.85, 49.05]], fitBoundsOptions: {padding: 30}
+    });
+    map.addControl(new mapboxgl.NavigationControl(), 'top-right');
+    map.on('error', function(event) {
+      document.getElementById('status').textContent = 'Map error: check the token and connection.';
+      console.error(event.error);
+    });
+
+    map.on('load', async function() {
+      try {
+        // 1. Data and the supplied choropleth: already working in the Starter.
+        const data = await d3.json('./WAcounties.geojson');
+        const counties = data.features;
+
+        counties.forEach(function(f) {
+          const p = f.properties;
+          p.PCT_CHANGE = (+p.POP2020 - +p.POP2000) / +p.POP2000 * 100;
+        });
+
+        const classes = [
+          {min: 0, color: '#edf8fb', label: 'Under 25,000'},
+          {min: 25000, color: '#b3cde3', label: '25,000–99,999'},
+          {min: 100000, color: '#8c96c6', label: '100,000–499,999'},
+          {min: 500000, color: '#8856a7', label: '500,000–999,999'},
+          {min: 1000000, color: '#810f7c', label: '1,000,000 or more'}
+        ];
+        const changeClasses = [
+          {min: null, color: '#6baed6', label: 'Lost population (below 0%)'},
+          {min: 0, color: '#fef0d9', label: '0% to 9.9%'},
+          {min: 10, color: '#fdcc8a', label: '10% to 19.9%'},
+          {min: 20, color: '#fc8d59', label: '20% to 34.9%'},
+          {min: 35, color: '#d7301f', label: '35% or more'}
+        ];
+        function stepExpression(field, groups) {
+          const expr = ['step', ['get', field], groups[0].color];
+          groups.slice(1).forEach(group => expr.push(group.min, group.color));
+          return expr;
+        }
+        function drawLegend(title, groups) {
+          d3.select('#legend h2').text(title);
+          d3.select('#legend').selectAll('.legend-row')
+            .data(groups).join('div').attr('class', 'legend-row')
+            .html(d => '<span class="swatch" style="background-color:' + d.color + '"></span><span>' + d.label + '</span>');
+        }
+
+        const fillColor = stepExpression('POP2020', classes);
+        map.addSource('population', {type: 'geojson', data: data});
+        map.addLayer({id: 'county-fill', type: 'fill', source: 'population',
+          paint: {'fill-color': fillColor, 'fill-opacity': 0.85}});
+        map.addLayer({id: 'county-border', type: 'line', source: 'population',
+          paint: {'line-color': '#4c5265', 'line-width': 0.8}});
+        map.addLayer({id: 'county-focus', type: 'line', source: 'population',
+          filter: ['==', ['get', 'OBJECTID'], -1],
+          paint: {'line-color': '#ffb547', 'line-width': 3}});
+        drawLegend('Population in 2020', classes);
+
+        document.getElementById('indicator').addEventListener('change', function(event) {
+          if (event.target.value === 'change') {
+            map.setPaintProperty('county-fill', 'fill-color', stepExpression('PCT_CHANGE', changeClasses));
+            drawLegend('Population change, 2000–2020 (%)', changeClasses);
+            document.getElementById('map-note').textContent = 'Map colors show percent change in total population from 2000 to 2020. Blue counties lost population. The data are historical; this dashboard is not a live monitoring feed.';
+          } else {
+            map.setPaintProperty('county-fill', 'fill-color', stepExpression('POP2020', classes));
+            drawLegend('Population in 2020', classes);
+            document.getElementById('map-note').textContent = 'Map colors show total population in 2020, not population density. The data are historical; this dashboard is not a live monitoring feed.';
+          }
+        });
+
+        // 2. Shared input: a filter result, a temporary preview, or a pinned county.
+        let matchingCounties = counties;
+        let hoveredCounty = null;
+        let selectedCounty = null;
+        // Empty connections keep the Starter runnable before Steps 2 and 4.
+        let highlightCounties = function(features) {};
+        let updateLinkedChart = function(features) {};
+
+        function areaLabel(features) {
+          if (!features.length) return 'No matching counties';
+          if (features.length === counties.length) return 'Washington';
+          if (features.length === 1) return features[0].properties.NAMELSAD10;
+          return 'Matching counties (' + features.length + ')';
+        }
+
+        // One input array is sent to the text, map effect, and linked chart.
+        function updateDashboard() {
+          const features = selectedCounty ? [selectedCounty]
+            : hoveredCounty ? [hoveredCounty] : matchingCounties;
+          document.getElementById('placename').textContent = areaLabel(features);
+          document.getElementById('county-count').textContent = features.length
+            ? d3.format(',')(d3.sum(features, feature => +feature.properties.POP2020)) : '—';
+          document.getElementById('selection-mode').textContent = selectedCounty ? 'Pinned county'
+            : hoveredCounty ? 'Hover preview' : features.length === counties.length ? 'All counties' : 'Search results';
+          highlightCounties(features);
+          updateLinkedChart(features);
+        }
+
+        // BEGIN STEP 2: HOVER + CLICK
+        // Paste the Step 2 JavaScript block here.
+        const countyById = new Map(counties.map(f => [f.properties.OBJECTID, f]));
+
+        highlightCounties = function(features) {
+          const allShown = features.length === counties.length;
+          const ids = features.map(f => f.properties.OBJECTID);
+          const isInput = ['in', ['get', 'OBJECTID'], ['literal', ids]];
+          map.setPaintProperty('county-fill', 'fill-opacity', allShown ? 0.85 : ['case', isInput, 0.9, 0.15]);
+          map.setPaintProperty('county-border', 'line-opacity', allShown ? 1 : ['case', isInput, 1, 0.25]);
+          map.setFilter('county-focus', allShown ? ['==', ['get', 'OBJECTID'], -1] : isInput);
+        };
+
+        map.on('mousemove', 'county-fill', function(event) {
+          map.getCanvas().style.cursor = 'pointer';
+          if (selectedCounty) return;
+          const county = countyById.get(event.features[0].properties.OBJECTID);
+          const next = matchingCounties.includes(county) ? county : null;
+          if (next !== hoveredCounty) { hoveredCounty = next; updateDashboard(); }
+        });
+        map.on('mouseleave', 'county-fill', function() {
+          map.getCanvas().style.cursor = '';
+          if (hoveredCounty) { hoveredCounty = null; updateDashboard(); }
+        });
+        map.on('click', function(event) {
+          const hits = map.queryRenderedFeatures(event.point, {layers: ['county-fill']});
+          const county = hits.length ? countyById.get(hits[0].properties.OBJECTID) : null;
+          selectedCounty = county && matchingCounties.includes(county) ? county : null;
+          hoveredCounty = null;
+          updateDashboard();
+        });
+        document.getElementById('sidebar').addEventListener('click', function(event) {
+          if (event.target.closest('#county-filter, #indicator-box')) return;
+          if (selectedCounty) { selectedCounty = null; updateDashboard(); }
+        });
+        // END STEP 2
+
+        // BEGIN STEP 3: SEARCH FILTER
+        // Paste the Step 3 JavaScript block here.
+        const searchInput = document.getElementById('county-search');
+        const optionsBox = document.getElementById('county-options');
+        const searchStatus = document.getElementById('search-status');
+        searchInput.disabled = false;
+        searchInput.placeholder = 'Type part of a name, e.g. king';
+        searchStatus.textContent = 'Click the field to see the county list.';
+
+        function renderOptions() {
+          optionsBox.innerHTML = '';
+          matchingCounties.forEach(function(county) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = county.properties.NAMELSAD10;
+            const preview = function() { if (!selectedCounty) { hoveredCounty = county; updateDashboard(); } };
+            const endPreview = function() { if (hoveredCounty === county) { hoveredCounty = null; updateDashboard(); } };
+            button.addEventListener('mouseenter', preview);
+            button.addEventListener('focus', preview);
+            button.addEventListener('mouseleave', endPreview);
+            button.addEventListener('blur', endPreview);
+            button.addEventListener('click', function() {
+              selectedCounty = county;
+              hoveredCounty = null;
+              closeOptions();
+              updateDashboard();
+            });
+            optionsBox.appendChild(button);
+          });
+          searchStatus.textContent = matchingCounties.length
+            ? matchingCounties.length + ' matching ' + (matchingCounties.length === 1 ? 'county' : 'counties') + '.'
+            : 'No counties match "' + searchInput.value + '".';
+        }
+        function openOptions() {
+          renderOptions();
+          optionsBox.hidden = false;
+          searchInput.setAttribute('aria-expanded', 'true');
+        }
+        function closeOptions() {
+          optionsBox.hidden = true;
+          searchInput.setAttribute('aria-expanded', 'false');
+        }
+
+        searchInput.addEventListener('click', openOptions);
+        searchInput.addEventListener('focus', openOptions);
+        searchInput.addEventListener('input', function() {
+          const query = searchInput.value.trim().toLowerCase();
+          matchingCounties = counties.filter(c => c.properties.NAMELSAD10.toLowerCase().includes(query));
+          selectedCounty = null;
+          hoveredCounty = null;
+          openOptions();
+          updateDashboard();
+        });
+        searchInput.addEventListener('keydown', function(event) {
+          if (event.key === 'Escape') closeOptions();
+        });
+        document.addEventListener('click', function(event) {
+          if (!event.target.closest('#county-filter')) closeOptions();
+        });
+        // END STEP 3
+
+        // BEGIN STEP 4: D3 LINKING
+        // Paste the Step 4 JavaScript block here.
+        const years = d3.range(2000, 2021);
+        const W = 360, H = 220, m = {top: 10, right: 14, bottom: 28, left: 52};
+        const svg = d3.select('#county-chart').append('svg').attr('viewBox', '0 0 ' + W + ' ' + H);
+        const x = d3.scaleLinear().domain([2000, 2020]).range([m.left, W - m.right]);
+        const y = d3.scaleLinear().range([H - m.bottom, m.top]);
+        svg.append('g').attr('transform', 'translate(0,' + (H - m.bottom) + ')')
+          .call(d3.axisBottom(x).ticks(5).tickFormat(d3.format('d')));
+        const yAxis = svg.append('g').attr('transform', 'translate(' + m.left + ',0)');
+        const line = svg.append('path').attr('fill', 'none').attr('stroke', '#ffb547').attr('stroke-width', 2.5);
+        const dots = svg.append('g');
+        const chartNote = document.getElementById('chart-note');
+
+        updateLinkedChart = function(features) {
+          if (!features.length) {
+            svg.style('display', 'none');
+            chartNote.textContent = 'No counties match the search, so there is no trend to show.';
+            return;
+          }
+          svg.style('display', null);
+          const points = years.map(year => ({
+            year: year,
+            pop: d3.sum(features, f => +f.properties['POP' + year])
+          }));
+          y.domain([0, d3.max(points, d => d.pop)]).nice();
+          yAxis.call(d3.axisLeft(y).ticks(5).tickFormat(d3.format('~s')));
+          line.datum(points).attr('d', d3.line().x(d => x(d.year)).y(d => y(d.pop)));
+          dots.selectAll('circle').data(points).join('circle')
+            .attr('r', 2.5).attr('fill', '#ffb547')
+            .attr('cx', d => x(d.year)).attr('cy', d => y(d.pop));
+          chartNote.textContent = features.length === 1
+            ? 'Annual population of ' + features[0].properties.NAMELSAD10 + ', 2000–2020.'
+            : 'Combined (summed) annual population of ' + features.length + ' counties, 2000–2020.';
+        };
+        // END STEP 4
+
+        const popup = new mapboxgl.Popup({closeButton: false, closeOnClick: false, offset: 12});
+        map.on('mousemove', 'county-fill', function(event) {
+          const p = event.features[0].properties;
+          popup.setLngLat(event.lngLat)
+            .setHTML('<strong>' + p.NAMELSAD10 + '</strong><br>'
+              + '2020 population: ' + d3.format(',')(p.POP2020) + '<br>'
+              + 'Change since 2000: ' + d3.format('+.1f')(p.PCT_CHANGE) + '%')
+            .addTo(map);
+        });
+        map.on('mouseleave', 'county-fill', function() { popup.remove(); });
+
+        updateDashboard();
+        document.getElementById('status').textContent = counties.length + ' counties loaded.';
+      } catch (error) {
+        document.getElementById('status').textContent = 'Unable to load dashboard: ' + error.message;
+        console.error(error);
+      }
+    });
+  </script>
+</body>
+</html>
