@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Motorcycle Routes in WA</title>
+  <link href="https://api.mapbox.com/mapbox-gl-js/v3.7.0/mapbox-gl.css" rel="stylesheet">
+  <script src="https://api.mapbox.com/mapbox-gl-js/v3.7.0/mapbox-gl.js"></script>
+  <script src="https://d3js.org/d3.v7.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; display: grid; grid-template-columns: minmax(320px, 34%) 1fr;
+      font: 15px/1.6 Arial, sans-serif; background: #e9eef2; color: #edf4fa; }
+    #sidebar { height: 100vh; overflow-y: auto; padding: 24px; background: #26313d; }
+    h1 { margin: 0 0 12px; font-size: 26px; line-height: 1.2; }
+    h2 { margin: 24px 0 8px; font-size: 22px; }
+    p { margin: 10px 0; }
+    .muted, #status { color: #c5d0dc; font-size: 13px; }
+    .stats { list-style: none; padding: 0; margin: 8px 0; }
+    .stats li { padding: 4px 0; border-bottom: 1px solid #3a4856; }
+    .stats b { color: #ffb4b4; }
+    #overview { height: 180px; border-radius: 5px; overflow: hidden; }
+    #chart svg { width: 100%; height: auto; display: block; }
+    #chart text { fill: #dce4ed; font-size: 11px; }
+    #chart .domain, #chart .tick line { stroke: #8595a5; }
+    #chart rect { cursor: pointer; }
+    #map-panel { position: relative; min-width: 0; height: 100vh; color: #26313d; }
+    #map { position: absolute; inset: 0; }
+    #legend { position: absolute; right: 12px; bottom: 40px; padding: 12px 14px;
+      border-radius: 5px; background: #fffffff2; font-size: 12px; }
+    #legend h2 { margin: 0 0 6px; font-size: 13px; }
+    .legend-row { display: flex; align-items: center; gap: 8px; }
+    .swatch { display: inline-block; width: 14px; height: 14px; border: 1px solid #0002; }
+    .mapboxgl-popup { pointer-events: none; }
+    .mapboxgl-popup-content { font-size: 13px; line-height: 1.4; max-width: 240px; }
+    @media (max-width: 720px) {
+      body { display: block; } #sidebar { height: auto; } #map-panel { height: 65vh; min-height: 400px; }
+    }
+  </style>
+</head>
+<body>
+  <aside id="sidebar">
+    <h1>Motorcycle Routes in WA</h1>
+    <p>Scenic motorcycle routes across Washington State</p>
+    <p class="muted">HOVER over a route or park to see its name. CLICK a route or a bar in the chart to see more specific details about the route. 
+        Click empty map space to go back :).</p>
+
+    <h2 id="route-name">Pick a route to see more details below!</h2>
+    <ul class="stats" id="route-stats"></ul>
+
+    <h2 style="font-size:17px">Where in Washington are we?</h2>
+    <div id="overview"></div>
+
+    <h2 style="font-size:17px">Length of Route (in miles)</h2>
+    <div id="chart"></div>
+
+    <p id="status" role="status">Loading map…</p>
+    <p class="muted">By Madhuri Parasa · Data: WSDOT Scenic Byways, WA State Parks and Recreation Commission</p>
+  </aside>
+  <main id="map-panel">
+    <div id="map"></div>
+    <div id="legend">
+      <h2>Legend</h2>
+      <div class="legend-row"><span class="swatch" style="background:#c1121f"></span>Scenic route</div>
+      <div class="legend-row"><span class="swatch" style="background:#ffb547"></span>Selected route</div>
+      <div class="legend-row"><span class="swatch" style="background:#1b7a3a66"></span>State park</div>
+    </div>
+  </main>
+  <script>
+    mapboxgl.accessToken = 'pk.eyJ1IjoibWFkaHVyaXAyMiIsImEiOiJjbWhlN2gxeWwwN3h3Mm1wd2phaThhdDl6In0.l7OEJPRmT8nlruEAcQFM2A';
+    const startBounds = [[-124.85, 45.5], [-116.85, 49.05]];
+    const map = new mapboxgl.Map({
+      container: 'map', style: 'mapbox://styles/mapbox/outdoors-v12',
+      bounds: startBounds, fitBoundsOptions: {padding: 30}
+    });
+    map.addControl(new mapboxgl.NavigationControl(), 'top-right');
+    map.addControl(new mapboxgl.ScaleControl({unit: 'imperial'}), 'bottom-left');
+
+    // My 5 routes to focus on. oid = the OBJECTID of the segment in the given WSDOT file
+    const routeInfo = {
+      '011': { oid: 36,  name: 'Chuckanut Drive (SR 11)', pass: null,
+               season: 'No seasonal closure', desc: 'Write 1–2 sentences about this ride.' },
+      '020': { oid: 66,  name: 'North Cascades Highway (SR 20)', pass: 'Washington Pass, 5,477 ft',
+               season: 'Closes in winter', desc: 'Write 1–2 sentences about this ride.' },
+      '002': { oid: 101, name: 'Stevens Pass (US 2)', pass: 'Stevens Pass, 4,061 ft',
+               season: 'Open year-round', desc: 'Write 1–2 sentences about this ride.' },
+      '410': { oid: 24,  name: 'Chinook Pass (SR 410)', pass: 'Chinook Pass, 5,430 ft',
+               season: 'Closes in winter', desc: 'Write 1–2 sentences about this ride.' },
+      '101': { oid: 105, name: 'Olympic Peninsula (US 101)', pass: null,
+               season: 'No seasonal closure', desc: 'Write 1–2 sentences about this ride.' }
+    };
+    const routeIds = Object.keys(routeInfo);
+
+    function lengthRating(miles) {
+      if (miles < 50) return 'Short';
+      if (miles <= 100) return 'Medium';
+      return 'Long';
+    }
+
+    map.on('load', async function() {
+      try {
+        // 3D 
+        map.addSource('dem', {type: 'raster-dem', url: 'mapbox://mapbox.mapbox-terrain-dem-v1'});
+        map.setTerrain({source: 'dem', exaggeration: 1.5});
+        map.setPitch(45);
+
+        // Load data in
+        const routes = await d3.json('./data/scenic_byways.geojson');
+        const parks = await d3.json('./data/park_boundaries.geojson');
+
+        // Keep only the 5 route segments
+        const myRoutes = routes.features.filter(function(f) {
+          const info = routeInfo[f.properties.RouteID];
+          return info && info.oid === f.properties.OBJECTID;
+        });
+
+        // Save each route's feature and length (miles = end milepost - begin milepost)
+        myRoutes.forEach(function(f) {
+          const info = routeInfo[f.properties.RouteID];
+          info.feature = f;
+          info.miles = Math.round(f.properties.EMP - f.properties.BMP);
+        });
+
+        // Layers
+        map.addSource('parks', {type: 'geojson', data: parks});
+        map.addLayer({id: 'parks', type: 'fill', source: 'parks',
+          paint: {'fill-color': '#1b7a3a', 'fill-opacity': 0.35}});
+
+        map.addSource('routes', {type: 'geojson', data: {type: 'FeatureCollection', features: myRoutes}});
+        map.addLayer({id: 'routes', type: 'line', source: 'routes',
+          paint: {'line-color': '#c1121f', 'line-width': 4}});
+        map.addLayer({id: 'route-selected', type: 'line', source: 'routes',
+          filter: ['==', ['get', 'RouteID'], ''],
+          paint: {'line-color': '#ffb547', 'line-width': 7}});
+
+        // Overview map
+        const overview = new mapboxgl.Map({
+          container: 'overview', style: 'mapbox://styles/mapbox/light-v11',
+          bounds: startBounds, fitBoundsOptions: {padding: 10}, interactive: false
+        });
+        overview.on('load', function() {
+          overview.addSource('routes', {type: 'geojson', data: {type: 'FeatureCollection', features: myRoutes}});
+          overview.addLayer({id: 'routes', type: 'line', source: 'routes',
+            paint: {'line-color': '#c1121f', 'line-width': 2}});
+          overview.addLayer({id: 'route-selected', type: 'line', source: 'routes',
+            filter: ['==', ['get', 'RouteID'], ''],
+            paint: {'line-color': '#ffb547', 'line-width': 4}});
+        });
+
+        // Bar chart of route lengths
+        const chartData = routeIds.map(id => ({id: id, miles: routeInfo[id].miles}));
+        const W = 360, H = 200, m = {top: 10, right: 16, bottom: 28, left: 130};
+        const svg = d3.select('#chart').append('svg').attr('viewBox', '0 0 ' + W + ' ' + H);
+        const x = d3.scaleLinear().domain([0, d3.max(chartData, d => d.miles)]).nice()
+          .range([m.left, W - m.right]);
+        const y = d3.scaleBand().domain(routeIds).range([m.top, H - m.bottom]).padding(0.25);
+        svg.append('g').attr('transform', 'translate(0,' + (H - m.bottom) + ')')
+          .call(d3.axisBottom(x).ticks(4));
+        svg.append('g').attr('transform', 'translate(' + m.left + ',0)')
+          .call(d3.axisLeft(y).tickFormat(id => routeInfo[id].name.split(' (')[0]));
+        const bars = svg.selectAll('rect').data(chartData).join('rect')
+          .attr('x', m.left).attr('y', d => y(d.id))
+          .attr('width', d => x(d.miles) - m.left).attr('height', y.bandwidth())
+          .attr('fill', '#8595a5')
+          .on('click', (event, d) => selectRoute(d.id));
+
+        // When a route is picked- update the map, chart, and sidebar
+        function selectRoute(id) {
+          map.setFilter('route-selected', ['==', ['get', 'RouteID'], id || '']);
+          if (overview.getLayer('route-selected')) overview.setFilter('route-selected', ['==', ['get', 'RouteID'], id || '']);
+          bars.attr('fill', d => d.id === id ? '#c1121f' : '#8595a5');
+
+          if (!id) {
+            document.getElementById('route-name').textContent = 'Pick a route';
+            document.getElementById('route-stats').innerHTML = '';
+            // document.getElementById('route-desc').textContent = 'Route details will show here.';
+            map.fitBounds(startBounds, {padding: 30, pitch: 45, duration: 1500});
+            return;
+          }
+          const info = routeInfo[id];
+          document.getElementById('route-name').textContent = info.name;
+          document.getElementById('route-stats').innerHTML =
+            '<li>Length: <b>' + info.miles + ' mi</b> (' + lengthRating(info.miles) + ' ride)</li>' +
+            '<li>Mountain pass: <b>' + (info.pass || 'None') + '</b></li>' +
+            '<li>Season: <b>' + info.season + '</b></li>';
+          document.getElementById('route-desc').textContent = info.desc;
+
+          // Zoom to fit whole route
+          const g = info.feature.geometry;
+          const points = g.type === 'LineString' ? g.coordinates : g.coordinates.flat();
+          const bounds = new mapboxgl.LngLatBounds();
+          points.forEach(p => bounds.extend(p));
+          map.fitBounds(bounds, {padding: 60, pitch: 50, duration: 2000});
+        }
+
+        // Hovering popups
+        const popup = new mapboxgl.Popup({closeButton: false, closeOnClick: false, offset: 12});
+        map.on('mousemove', 'routes', function(e) {
+          map.getCanvas().style.cursor = 'pointer';
+          const info = routeInfo[e.features[0].properties.RouteID];
+          popup.setLngLat(e.lngLat).setHTML('<strong>' + info.name + '</strong><br>' + info.season).addTo(map);
+        });
+        map.on('mouseleave', 'routes', function() {
+          map.getCanvas().style.cursor = '';
+          popup.remove();
+        });
+
+        map.on('mousemove', 'parks', function(e) {
+          if (map.queryRenderedFeatures(e.point, {layers: ['routes']}).length) return;
+          const p = e.features[0].properties;
+          popup.setLngLat(e.lngLat).setHTML(
+            '<strong>' + p.LABEL_LOCAL + '</strong><br>' +
+            d3.format(',')(Math.round(p.Acres)) + ' acres<br>' + p.Description
+          ).addTo(map);
+        });
+        map.on('mouseleave', 'parks', function() { popup.remove(); });
+
+        // Click route to select and click empty space to reset
+        map.on('click', function(e) {
+          const hits = map.queryRenderedFeatures(e.point, {layers: ['routes']});
+          selectRoute(hits.length ? hits[0].properties.RouteID : null);
+        });
+
+        document.getElementById('status').textContent = myRoutes.length + ' routes and ' + parks.features.length + ' parks loaded.';
+      } catch (error) {
+        document.getElementById('status').textContent = 'Not able to load data: ' + error.message;
+        console.error(error);
+      }
+    });
+  </script>
+</body>
+</html>
