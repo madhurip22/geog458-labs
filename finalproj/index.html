@@ -32,7 +32,7 @@
     .legend-row { display: flex; align-items: center; gap: 8px; }
     .swatch { display: inline-block; width: 14px; height: 14px; border: 1px solid #0002; }
     .mapboxgl-popup { pointer-events: none; }
-    .mapboxgl-popup-content { font-size: 13px; line-height: 1.4; max-width: 240px; }
+    .mapboxgl-popup-content { font-size: 13px; line-height: 1.4; max-width: 240px; } 
     @media (max-width: 720px) {
       body { display: block; } #sidebar { height: auto; } #map-panel { height: 65vh; min-height: 400px; }
     }
@@ -40,7 +40,7 @@
 </head>
 <body>
   <aside id="sidebar">
-    <h1>Motorcycle Routes in WA</h1>
+    <h1>Motorcycle Routes in WA State</h1>
     <p>Scenic motorcycle routes across Washington State</p>
     <p class="muted">HOVER over a route or park to see its name. CLICK a route or a bar in the chart to see more specific details about the route. 
         Click empty map space to go back :).</p>
@@ -63,7 +63,7 @@
       <h2>Legend</h2>
       <div class="legend-row"><span class="swatch" style="background:#c1121f"></span>Scenic route</div>
       <div class="legend-row"><span class="swatch" style="background:#ffb547"></span>Selected route</div>
-      <div class="legend-row"><span class="swatch" style="background:#1b7a3a66"></span>State park</div>
+      <div class="legend-row"><span class="swatch" style="background:#4A2C2A"></span>State park</div>
     </div>
   </main>
   <script>
@@ -124,7 +124,7 @@
         // Layers
         map.addSource('parks', {type: 'geojson', data: parks});
         map.addLayer({id: 'parks', type: 'fill', source: 'parks',
-          paint: {'fill-color': '#1b7a3a', 'fill-opacity': 0.35}});
+          paint: {'fill-color': '#4A2C2A', 'fill-opacity': 0.35}});
 
         map.addSource('routes', {type: 'geojson', data: {type: 'FeatureCollection', features: myRoutes}});
         map.addLayer({id: 'routes', type: 'line', source: 'routes',
